@@ -389,6 +389,27 @@ export const checkPrivateApiStatus = () => {
     }
 };
 
+/**
+ * Non-throwing capability check for the Private API (bluebubbles-server#73).
+ *
+ * Returns true only when Private API is enabled in config AND the helper socket
+ * server is up AND a helper is actually connected. This is the same condition
+ * `checkPrivateApiStatus` throws on, expressed as a boolean so best-effort
+ * callers (outbound typing indicators, mark-read) can *skip* the operation
+ * instead of blindly attempting it and eating a failed round-trip.
+ *
+ * Motivation: the openclaw-infra deployment does not use the Private API by
+ * design — TCC grants for the helper are invalidated on every BlueBubbles.app
+ * upgrade (openclaw-infra#1053), so the helper is frequently disconnected even
+ * when the config flag is set. Guarding on the config flag alone still lets the
+ * typing/mark-read call sites attempt the PA call and log a failure per request.
+ */
+export const isPrivateApiAvailable = (): boolean => {
+    const enablePrivateApi = Server().repo.getConfig("enable_private_api") as boolean;
+    if (!enablePrivateApi) return false;
+    return Boolean(Server().privateApi?.server) && Boolean(Server().privateApi?.helper);
+};
+
 export const isNotEmpty = (value: string | Array<any> | NodeJS.Dict<any> | number, trimEmpty = true): boolean => {
     if (!value) return false;
 

@@ -25,7 +25,8 @@ import {
     slugifyAddress,
     isNotEmpty,
     isEmpty,
-    safeTrim
+    safeTrim,
+    isPrivateApiAvailable
 } from "../../helpers/utils";
 import { tapbackUIMap } from "./mappings";
 import { MessageInterface } from "../interfaces/messageInterface";
@@ -296,9 +297,13 @@ export class ActionHandler {
     };
 
     static startOrStopTypingInChat = async (chatGuid: string, isTyping: boolean): Promise<void> => {
-        const enablePrivateApi = Server().repo.getConfig("enable_private_api") as boolean;
-        if (!enablePrivateApi) {
-            log.info("Private API disabled! Not executing typing status change...");
+        // bluebubbles-server#73: capability check instead of a config-only guard.
+        // When PA is enabled in config but the helper is disconnected (e.g. TCC
+        // grant invalidated by a BlueBubbles.app upgrade — openclaw-infra#1053),
+        // the old guard let this blindly attempt the PA call and eat a failed
+        // round-trip. Skip quietly when PA is not actually available.
+        if (!isPrivateApiAvailable()) {
+            log.info("Private API unavailable! Not executing typing status change...");
             return;
         }
 
@@ -311,9 +316,9 @@ export class ActionHandler {
     };
 
     static markChatRead = async (chatGuid: string): Promise<void> => {
-        const enablePrivateApi = Server().repo.getConfig("enable_private_api") as boolean;
-        if (!enablePrivateApi) {
-            log.info("Private API disabled! Not executing mark chat as read...");
+        // bluebubbles-server#73: capability check — see startOrStopTypingInChat.
+        if (!isPrivateApiAvailable()) {
+            log.info("Private API unavailable! Not executing mark chat as read...");
             return;
         }
 
@@ -322,9 +327,9 @@ export class ActionHandler {
     };
 
     static updateTypingStatus = async (chatGuid: string): Promise<void> => {
-        const enablePrivateApi = Server().repo.getConfig("enable_private_api") as boolean;
-        if (!enablePrivateApi) {
-            log.info("Private API disabled! Not executing update typing status...");
+        // bluebubbles-server#73: capability check — see startOrStopTypingInChat.
+        if (!isPrivateApiAvailable()) {
+            log.info("Private API unavailable! Not executing update typing status...");
             return;
         }
 
