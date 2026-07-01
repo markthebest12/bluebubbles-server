@@ -67,6 +67,31 @@ struct ArgumentParsingTests {
         #expect(json["error"] as? String == "invalid_tapback_type")
     }
 
+    // NOTE: the argument-validation guards for tapback-remove live inside the
+    // switch case, which runs *after* the accessibility (TCC) preflight. On a
+    // host where Accessibility is granted to the test runner these assert exit
+    // code 3; where it is not granted the binary short-circuits at the preflight
+    // with exit code 2 (permission_denied) before reaching validation — the same
+    // environment gating that applies to the existing tapback/navigate cases.
+    @Test("Tapback-remove missing type exits 3")
+    func tapbackRemoveMissingTypeExits3() throws {
+        let result = try Self.runCLI(["tapback-remove"])
+        #expect(result.exitCode == 3)
+        #expect(result.stderr.contains("Usage:"))
+    }
+
+    @Test("Tapback-remove invalid type exits 3 and emits invalid_tapback_type JSON")
+    func tapbackRemoveInvalidTypeExits3() throws {
+        let result = try Self.runCLI(["tapback-remove", "bogus"])
+        #expect(result.exitCode == 3)
+        #expect(result.stderr.contains("Invalid tapback type"))
+        let data = result.stdout.data(using: .utf8)!
+        let json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        #expect(json["ok"] as? Bool == false)
+        #expect(json["op"] as? String == "tapback-remove")
+        #expect(json["error"] as? String == "invalid_tapback_type")
+    }
+
     @Test("Navigate missing direction exits 3")
     func navigateMissingDirectionExits3() throws {
         let result = try Self.runCLI(["navigate"])
@@ -102,6 +127,25 @@ struct JSONOutputTests {
         #expect(json["ok"] != nil)
         #expect(json["ms"] != nil)
         // type is present on success, error on failure — both valid
+        let hasTypeOrError = json["type"] != nil || json["error"] != nil
+        #expect(hasTypeOrError)
+    }
+
+    // Contract/shape test only — like the tapback shape test, this falls through
+    // to an error path (permission_denied or no-message) in a headless
+    // environment. Both {ok:true,type:...} and {ok:false,error:...} shapes are
+    // accepted; behavioral removal requires a live Messages.app AX tree.
+    @Test("Tapback-remove output JSON has the expected shape")
+    func tapbackRemoveOutputHasExpectedShape() throws {
+        let result = try ArgumentParsingTests.runCLI(["tapback-remove", "heart", "--trace-id", "rm123"])
+        // Passed argument validation → not exit 3.
+        #expect(result.exitCode != 3)
+        let data = result.stdout.data(using: .utf8)!
+        let json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        #expect(json["op"] as? String == "tapback-remove")
+        #expect(json["trace"] as? String == "rm123")
+        #expect(json["ok"] != nil)
+        #expect(json["ms"] != nil)
         let hasTypeOrError = json["type"] != nil || json["error"] != nil
         #expect(hasTypeOrError)
     }

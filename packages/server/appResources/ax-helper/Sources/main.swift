@@ -22,7 +22,7 @@ if let idx = args.firstIndex(of: "--trace-id"), idx + 1 < args.count {
 
 guard args.count >= 2 else {
     writeError("Usage: ax-helper <command> [args] [--trace-id <id>]")
-    writeError("Commands: tapback, mark-read, navigate, check")
+    writeError("Commands: tapback, tapback-remove, mark-read, navigate, check")
     exit(ExitCode.invalidArguments.rawValue)
 }
 
@@ -83,35 +83,18 @@ func pressMenuItemByName(_ menuBar: AXUIElement, name: String, op: String) {
     }
 }
 
-switch command {
-case "tapback":
-    guard args.count >= 3 else {
-        writeError("Usage: ax-helper tapback <type> [--trace-id <id>]")
-        writeError("Types: heart, thumbsup, thumbsdown, haha, emphasis, question")
-        exit(ExitCode.invalidArguments.rawValue)
-    }
-    let tapbackType = args[2]
-    // On macOS Tahoe, each message (AXGroup id='Sticker') exposes named AX
-    // actions for every reaction. Performing the action applies the tapback
-    // directly — no picker UI, no menu bar, no keyboard simulation.
-    guard let actionName = tapbackActionNames[tapbackType] else {
-        writeError("Invalid tapback type: \(tapbackType). Valid: \(Array(tapbackActionNames.keys).sorted().joined(separator: ", "))")
-        writeJSON(OutputResult(ok: false, op: "tapback", error: "invalid_tapback_type", ms: elapsed(), trace: traceId))
-        exit(ExitCode.invalidArguments.rawValue)
-    }
-    let messages = requireMessages()
+// Locate the newest message bubble (AXGroup id='Sticker') in Messages.app.
+// Prefer the focused window; fall back to iterating all windows if focus is
+// not resolvable. Multi-window setups (detached chat windows) can otherwise
+// act on the wrong conversation. Shared by `tapback` and `tapback-remove`.
+// Traversal primitives live in AXHelper (see #49) so this stays a thin
+// composition rather than re-deriving the tree walk per command.
+func findLastMessage(in messages: MessagesApp) -> AXUIElement? {
     let appRef = messages.element
-
-    // Prefer the focused window; fall back to iterating all windows if focus
-    // is not resolvable. Multi-window setups (detached chat windows) can
-    // otherwise tapback the wrong conversation. Traversal helpers live in
-    // AXHelper so future AX-tree walkers (e.g. find conversation by name,
-    // check delivery state) can reuse them.
     var target: AXUIElement?
     if let focusedAny = AXHelper.attribute(appRef, kAXFocusedWindowAttribute) {
         // AX is permitted to return any CF type here. A non-element would crash
-        // the process on force-cast. Swift's `as?` always succeeds on CF types
-        // (compile-time warning), so compare CFTypeIDs explicitly and fall
+        // the process on force-cast, so compare CFTypeIDs explicitly and fall
         // through to the windows fallback if the type is wrong.
         if CFGetTypeID(focusedAny as CFTypeRef) == AXUIElementGetTypeID() {
             // skipRoot: the focused window itself is an AXWindow, never an
@@ -135,7 +118,30 @@ case "tapback":
             }
         }
     }
-    guard let message = target else {
+    return target
+}
+
+switch command {
+case "tapback":
+    guard args.count >= 3 else {
+        writeError("Usage: ax-helper tapback <type> [--trace-id <id>]")
+        writeError("Types: heart, thumbsup, thumbsdown, haha, emphasis, question")
+        exit(ExitCode.invalidArguments.rawValue)
+    }
+    let tapbackType = args[2]
+    // On macOS Tahoe, each message (AXGroup id='Sticker') exposes named AX
+    // actions for every reaction. Performing the action applies the tapback
+    // directly — no picker UI, no menu bar, no keyboard simulation.
+    guard let actionName = tapbackActionNames[tapbackType] else {
+        writeError("Invalid tapback type: \(tapbackType). Valid: \(Array(tapbackActionNames.keys).sorted().joined(separator: ", "))")
+        writeJSON(OutputResult(ok: false, op: "tapback", error: "invalid_tapback_type", ms: elapsed(), trace: traceId))
+        exit(ExitCode.invalidArguments.rawValue)
+    }
+    let messages = requireMessages()
+
+    // Find the newest message bubble (focused window first, then any window).
+    // See findLastMessage(in:) — shared with the tapback-remove command.
+    guard let message = findLastMessage(in: messages) else {
         writeError("Could not find a message (AXGroup id='Sticker') in Messages.app window")
         writeJSON(OutputResult(ok: false, op: "tapback", error: "no_message_found", ms: elapsed(), trace: traceId))
         exit(ExitCode.operationFailed.rawValue)
@@ -164,6 +170,62 @@ case "tapback":
     }
 
     writeJSON(OutputResult(ok: true, op: "tapback", type: tapbackType, ms: elapsed(), trace: traceId))
+
+case "tapback-remove":
+    guard args.count >= 3 else {
+        writeError("Usage: ax-helper tapback-remove <type> [--trace-id <id>]")
+        writeError("Types: heart, thumbsup, thumbsdown, haha, emphasis, question")
+        exit(ExitCode.invalidArguments.rawValue)
+    }
+    let tapbackType = args[2]
+    // Validated against the same vocabulary as the positive `tapback` command.
+    // On Tahoe a message carries a single user reaction, so the removal path is
+    // effectively type-agnostic at the AX layer; the <type> is required for API
+    // symmetry with `tapback <type>` and to record intent in the JSON result.
+    guard tapbackActionNames[tapbackType] != nil else {
+        writeError("Invalid tapback type: \(tapbackType). Valid: \(Array(tapbackActionNames.keys).sorted().joined(separator: ", "))")
+        writeJSON(OutputResult(ok: false, op: "tapback-remove", error: "invalid_tapback_type", ms: elapsed(), trace: traceId))
+        exit(ExitCode.invalidArguments.rawValue)
+    }
+    let messages = requireMessages()
+    guard let message = findLastMessage(in: messages) else {
+        writeError("Could not find a message (AXGroup id='Sticker') in Messages.app window")
+        writeJSON(OutputResult(ok: false, op: "tapback-remove", error: "no_message_found", ms: elapsed(), trace: traceId))
+        exit(ExitCode.operationFailed.rawValue)
+    }
+
+    // Unlike the positive path (named add-reaction actions exposed directly on
+    // the bubble), Tahoe only offers removal via the message context menu.
+    // Long-press equivalent: fire AXShowMenu on the bubble to present it.
+    let showErr = AXUIElementPerformAction(message, kAXShowMenuAction as CFString)
+    guard showErr == .success else {
+        writeError("AXShowMenu on message failed: \(showErr.rawValue)")
+        writeJSON(OutputResult(ok: false, op: "tapback-remove", error: "ax_show_menu_failed_\(showErr.rawValue)", ms: elapsed(), trace: traceId))
+        exit(ExitCode.operationFailed.rawValue)
+    }
+
+    // The menu is presented asynchronously; give the AX tree a brief moment to
+    // populate the menu subtree before searching it. (UI-bound: only meaningful
+    // against a live Messages UI.)
+    usleep(150_000)
+
+    guard let removeItem = AXHelper.findRemoveMenuItem(in: messages.element) else {
+        // No "Remove" item present → the message has no tapback to remove.
+        // Structured, idempotent outcome (mirrors the ax_copy_actions error
+        // shape) so callers can distinguish "nothing to do" from a hard failure.
+        writeError("No 'Remove' menu item found — message has no tapback of type '\(tapbackType)' to remove")
+        writeJSON(OutputResult(ok: false, op: "tapback-remove", type: tapbackType, error: "tapback_not_present", ms: elapsed(), trace: traceId))
+        exit(ExitCode.operationFailed.rawValue)
+    }
+
+    let removeResult = AXHelper.pressMenuItem(removeItem)
+    guard removeResult == .success else {
+        writeError("AXPress on 'Remove' menu item failed: \(removeResult.rawValue)")
+        writeJSON(OutputResult(ok: false, op: "tapback-remove", type: tapbackType, error: "ax_press_failed_\(removeResult.rawValue)", ms: elapsed(), trace: traceId))
+        exit(ExitCode.operationFailed.rawValue)
+    }
+
+    writeJSON(OutputResult(ok: true, op: "tapback-remove", type: tapbackType, ms: elapsed(), trace: traceId))
 
 case "mark-read":
     let messages = requireMessages()
@@ -207,6 +269,6 @@ case "check":
 
 default:
     writeError("Unknown command: \(command)")
-    writeError("Commands: tapback, mark-read, navigate, check")
+    writeError("Commands: tapback, tapback-remove, mark-read, navigate, check")
     exit(ExitCode.invalidArguments.rawValue)
 }

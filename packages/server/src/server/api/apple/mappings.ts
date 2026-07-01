@@ -28,10 +28,7 @@ export const tapbackUIMap: NodeJS.Dict<number> = {
 // Maps the iMessage REST/socket reaction names to the ax-helper Swift CLI's
 // VALID_TAPBACK_TYPES vocabulary. Used by sendReaction() when routing
 // to ax-helper on macOS 26 (Tahoe), where the Private API DYLIB path is
-// blocked by Launch Constraints. Negative reactions (`-love`, etc.) are
-// intentionally absent — ax-helper has no remove-tapback semantic and
-// callers must surface that as an explicit error to the requester.
-// See bluebubbles-server#66.
+// blocked by Launch Constraints. See bluebubbles-server#66.
 export const reactionToAxHelperType: NodeJS.Dict<string> = {
     love: "heart",
     like: "thumbsup",
@@ -39,4 +36,19 @@ export const reactionToAxHelperType: NodeJS.Dict<string> = {
     laugh: "haha",
     emphasize: "emphasis",
     question: "question"
+};
+
+// Maps the iMessage REST/socket NEGATIVE reaction names (`-love`, etc.) to the
+// same ax-helper VALID_TAPBACK_TYPES vocabulary. Used by sendReaction() to
+// dispatch removals to ax-helper's `tapback-remove <type>` subcommand on macOS
+// 26 (Tahoe). Mirrors `reactionToAxHelperType` one-for-one on the positive
+// name. Prior to bluebubbles-server#70 negative reactions on Tahoe raised an
+// explicit error because ax-helper had no remove semantic; that gap is closed.
+export const negativeReactionToAxHelperType: NodeJS.Dict<string> = {
+    "-love": "heart",
+    "-like": "thumbsup",
+    "-dislike": "thumbsdown",
+    "-laugh": "haha",
+    "-emphasize": "emphasis",
+    "-question": "question"
 };

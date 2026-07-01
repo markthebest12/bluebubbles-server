@@ -70,6 +70,39 @@ describe("AxService", () => {
         });
     });
 
+    describe("tapbackRemove", () => {
+        it("calls ax-helper with the tapback-remove subcommand", async () => {
+            const mockExecFile = execFile as unknown as ReturnType<typeof vi.fn>;
+            mockExecFile.mockImplementation((_cmd: string, _args: string[], _opts: any, cb: Function) => {
+                cb(null, '{"ok":true,"op":"tapback-remove","type":"heart","ms":6}', "");
+            });
+
+            const result = await service.tapbackRemove("heart", "rm-1");
+            expect(mockExecFile).toHaveBeenCalledWith(
+                "/path/to/ax-helper",
+                ["tapback-remove", "heart", "--trace-id", "rm-1"],
+                expect.objectContaining({ timeout: 5000 }),
+                expect.any(Function)
+            );
+            expect(result.ok).toBe(true);
+        });
+
+        it("rejects invalid tapback types", async () => {
+            await expect(service.tapbackRemove("invalid", "t1")).rejects.toThrow("Invalid tapback type");
+        });
+
+        it("rejects with tapback_not_present when there is no reaction to remove", async () => {
+            const mockExecFile = execFile as unknown as ReturnType<typeof vi.fn>;
+            mockExecFile.mockImplementation((_cmd: string, _args: string[], _opts: any, cb: Function) => {
+                const error: any = new Error("exit code 1");
+                error.code = 1;
+                cb(error, '{"ok":false,"op":"tapback-remove","type":"heart","error":"tapback_not_present"}', "");
+            });
+
+            await expect(service.tapbackRemove("heart", "t1")).rejects.toThrow("tapback_not_present");
+        });
+    });
+
     describe("markRead", () => {
         it("calls ax-helper mark-read", async () => {
             const mockExecFile = execFile as unknown as ReturnType<typeof vi.fn>;

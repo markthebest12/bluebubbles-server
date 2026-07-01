@@ -109,6 +109,51 @@ enum AXHelper {
         }, maxDepth: maxDepth, skipRoot: skipRoot)
     }
 
+    /// Walks the AX subtree rooted at `element` and returns the FIRST (pre-order)
+    /// descendant for which `matching` returns `true`, short-circuiting the walk
+    /// on the first hit. Companion to `findLastDescendant`: use this for
+    /// "find the one X" scans (e.g. a named menu item after `AXShowMenu`) where
+    /// the first match is the intended target and continuing is wasted work.
+    ///
+    /// - Parameter maxDepth: See `findLastDescendant(_:matching:maxDepth:skipRoot:)`.
+    /// - Parameter skipRoot: Forwarded to the pure walker; skips evaluating `matching`
+    ///   on `element` itself. Defaults to `false` (root-inclusive).
+    static func findFirstDescendant(
+        _ element: AXUIElement,
+        matching: (AXUIElement) -> Bool,
+        maxDepth: Int = 25,
+        skipRoot: Bool = false
+    ) -> AXUIElement? {
+        return walkFirst(
+            root: element,
+            children: { attribute($0, kAXChildrenAttribute) as? [AXUIElement] ?? [] },
+            matches: matching,
+            maxDepth: maxDepth,
+            skipRoot: skipRoot
+        )
+    }
+
+    /// Messages.app-specific: after `AXShowMenu` on a message bubble opens the
+    /// reaction context menu, locate the menu item that clears the current
+    /// tapback. Matched by role (`AXMenuItem`) and a title beginning with
+    /// `"Remove"` — on Tahoe the localized item renders as e.g. "Remove Heart"
+    /// (or plain "Remove"). Returns `nil` when no such item exists, which the
+    /// caller treats as `tapback_not_present` (idempotent no-op on an
+    /// unreacted message).
+    ///
+    /// **UI-bound:** the context menu only exists after a live `AXShowMenu`, so
+    /// this cannot be exercised headlessly. The pure traversal it delegates to
+    /// (`walkFirst`) is unit-tested directly; the role/title predicate here is
+    /// validated against a live Messages UI.
+    static func findRemoveMenuItem(in element: AXUIElement, maxDepth: Int = 12) -> AXUIElement? {
+        return findFirstDescendant(element, matching: { candidate in
+            let role = attribute(candidate, kAXRoleAttribute) as? String ?? ""
+            guard role == "AXMenuItem" else { return false }
+            let title = attribute(candidate, kAXTitleAttribute) as? String ?? ""
+            return title.hasPrefix("Remove")
+        }, maxDepth: maxDepth)
+    }
+
     // MARK: - Pure traversal helper (testable)
 
     /// Pure, generic version of `findLastDescendant` with the AX dependency factored
@@ -146,7 +191,65 @@ enum AXHelper {
         )
     }
 
+    /// Pure, generic first-match DFS with the AX dependency factored out via a
+    /// `children` closure. `findFirstDescendant` delegates here; tests exercise
+    /// this directly with plain Swift values to verify pre-order semantics,
+    /// depth bounds, `skipRoot`, and short-circuit behavior without AX fixtures.
+    ///
+    /// **Internal: exposed module-wide for `@testable import ax_helper` only.**
+    ///
+    /// Semantics:
+    /// - Visits `root` first (unless `skipRoot == true`), then children in order,
+    ///   recursively; returns the first node (pre-order) that matches.
+    /// - `maxDepth` is the maximum number of edges from `root` (root at depth 0).
+    /// - Returns `nil` if no visited node matches.
+    static func walkFirst<T>(
+        root: T,
+        children: (T) -> [T],
+        matches: (T) -> Bool,
+        maxDepth: Int = 25,
+        skipRoot: Bool = false
+    ) -> T? {
+        return walkFirstRecursive(
+            root: root,
+            children: children,
+            matches: matches,
+            depth: 0,
+            maxDepth: maxDepth,
+            skipRoot: skipRoot
+        )
+    }
+
     // MARK: - Private
+
+    private static func walkFirstRecursive<T>(
+        root node: T,
+        children: (T) -> [T],
+        matches: (T) -> Bool,
+        depth: Int,
+        maxDepth: Int,
+        skipRoot: Bool
+    ) -> T? {
+        guard depth < maxDepth else { return nil }
+        // Skip root-level predicate evaluation when requested; children are still
+        // walked normally — skipRoot is scoped to the current call's root only.
+        if !(skipRoot && depth == 0), matches(node) {
+            return node
+        }
+        for k in children(node) {
+            if let found = walkFirstRecursive(
+                root: k,
+                children: children,
+                matches: matches,
+                depth: depth + 1,
+                maxDepth: maxDepth,
+                skipRoot: false  // only the original root is skippable
+            ) {
+                return found
+            }
+        }
+        return nil
+    }
 
     private static func walkLastRecursive<T>(
         node: T,

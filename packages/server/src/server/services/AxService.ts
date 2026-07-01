@@ -37,6 +37,20 @@ export class AxService extends Loggable {
         return this.run(["tapback", type], traceId);
     }
 
+    /**
+     * Removes an existing tapback of `type` from the most recent message via the
+     * ax-helper `tapback-remove` subcommand (bluebubbles-server#70). Accepts the
+     * same VALID_TAPBACK_TYPES vocabulary as {@link tapback}. If the message has
+     * no reaction to remove, ax-helper resolves with a structured
+     * `tapback_not_present` error, which surfaces here as a rejected promise.
+     */
+    async tapbackRemove(type: string, traceId?: string): Promise<AxResult> {
+        if (!VALID_TAPBACK_TYPES.includes(type)) {
+            throw new Error(`Invalid tapback type: ${type}. Valid: ${VALID_TAPBACK_TYPES.join(", ")}`);
+        }
+        return this.run(["tapback-remove", type], traceId);
+    }
+
     async markRead(traceId?: string): Promise<AxResult> {
         return this.run(["mark-read"], traceId);
     }

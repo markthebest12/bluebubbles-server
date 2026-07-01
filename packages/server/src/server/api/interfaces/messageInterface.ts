@@ -5,7 +5,12 @@ import { MessagePromise } from "@server/managers/outgoingMessageManager/messageP
 import { Message } from "@server/databases/imessage/entity/Message";
 import { checkPrivateApiStatus, isEmpty, isNotEmpty, resultAwaiter } from "@server/helpers/utils";
 import { isMinMonterey, isMinTahoe, isMinVentura } from "@server/env";
-import { negativeReactionTextMap, reactionTextMap, reactionToAxHelperType } from "@server/api/apple/mappings";
+import {
+    negativeReactionTextMap,
+    reactionTextMap,
+    reactionToAxHelperType,
+    negativeReactionToAxHelperType
+} from "@server/api/apple/mappings";
 import { invisibleMediaChar } from "@server/api/http/constants";
 import { ActionHandler } from "@server/api/apple/actions";
 import { rimrafSync } from "rimraf";
@@ -398,17 +403,11 @@ export class MessageInterface {
         // preferred (higher fidelity, supports negative/remove reactions).
         const useAxHelper = isMinTahoe;
 
-        // Negative reactions ("-love", etc.) are only supported by Private API.
-        // ax-helper has no remove-tapback semantic today.
+        // Negative reactions ("-love", etc.) route through ax-helper's
+        // `tapback-remove` subcommand on Tahoe (bluebubbles-server#70) and
+        // through the Private API `react` (which encodes removal) on legacy.
         const reactionKey = reaction as string;
         const isNegative = reactionKey.startsWith("-");
-        if (useAxHelper && isNegative) {
-            throw new Error(
-                "Removing tapbacks is not supported on macOS 26 (Tahoe) — " +
-                    "ax-helper does not implement a remove semantic. " +
-                    "See bluebubbles-server#66."
-            );
-        }
 
         if (!useAxHelper) {
             // Preserve existing pre-flight check for the Private API path.
@@ -484,15 +483,29 @@ export class MessageInterface {
         const maxWaitMs = 60000;
         let retMessage: Message;
         if (useAxHelper) {
-            const axType = reactionToAxHelperType[reactionKey];
-            if (!axType) {
-                throw new Error(`Unsupported reaction for ax-helper path: ${reactionKey}`);
+            if (isNegative) {
+                // Remove path (bluebubbles-server#70): dispatch to ax-helper's
+                // tapback-remove subcommand rather than throwing.
+                const axType = negativeReactionToAxHelperType[reactionKey];
+                if (!axType) {
+                    throw new Error(`Unsupported reaction for ax-helper remove path: ${reactionKey}`);
+                }
+                const axResult = await Server().axService.tapbackRemove(axType);
+                if (!axResult?.ok) {
+                    throw new Error(`ax-helper tapback-remove failed: ${axResult?.error ?? "unknown error"}`);
+                }
+                Server().log(`Tapback removed via ax-helper: type=${axType}`, "debug");
+            } else {
+                const axType = reactionToAxHelperType[reactionKey];
+                if (!axType) {
+                    throw new Error(`Unsupported reaction for ax-helper path: ${reactionKey}`);
+                }
+                const axResult = await Server().axService.tapback(axType);
+                if (!axResult?.ok) {
+                    throw new Error(`ax-helper tapback failed: ${axResult?.error ?? "unknown error"}`);
+                }
+                Server().log(`Tapback applied via ax-helper: type=${axType}`, "debug");
             }
-            const axResult = await Server().axService.tapback(axType);
-            if (!axResult?.ok) {
-                throw new Error(`ax-helper tapback failed: ${axResult?.error ?? "unknown error"}`);
-            }
-            Server().log(`Tapback applied via ax-helper: type=${axType}`, "debug");
             // ax-helper does not return a message GUID — rely on chat.db poll
             // resolution via the MessagePromise registered above.
             retMessage = await awaiter.promise;
