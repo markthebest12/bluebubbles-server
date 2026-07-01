@@ -83,6 +83,26 @@ vi.mock("@server/helpers/utils", () => ({
 // --- Import after mocks are set up ---
 
 import { mapServiceType, sendMessage, sendMessageFallback, startChat } from "../scripts";
+import * as AppleScripts from "../scripts";
+
+// ============================================================
+// Regression: deprecated toggleTapback AppleScript path removed (#69)
+// ============================================================
+
+describe("toggleTapback removal (#69)", () => {
+    it("no longer exports the deprecated toggleTapback AppleScript template", () => {
+        // PR #68 routed reactions to ax-helper (Tahoe) / Private API (legacy);
+        // the AppleScript toggleTapback fallback was orphaned and is now deleted.
+        expect((AppleScripts as Record<string, unknown>).toggleTapback).toBeUndefined();
+    });
+
+    it("still exports the reaction-adjacent scripts that remain in use", () => {
+        // Guard against an over-broad deletion — these are unrelated to tapback
+        // and must survive.
+        expect(typeof AppleScripts.sendMessage).toBe("function");
+        expect(typeof AppleScripts.startChat).toBe("function");
+    });
+});
 
 // ============================================================
 // Unit tests: mapServiceType

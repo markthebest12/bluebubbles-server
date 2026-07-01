@@ -27,7 +27,7 @@ Verified against `packages/server/src/server/api/privateApi/apis/PrivateApiMessa
 | Send with subject                            | Private API DYLIB (`send`/`PrivateApiAttachment.send` with `subject`)                                     | **Not supported** (AppleScript path has no subject param)                                          |
 | Edit message                                 | Private API DYLIB (`PrivateApiMessage.edit`)                                                              | **Not supported** (no DYLIB; no AppleScript equivalent)                                            |
 | Unsend message                               | Private API DYLIB (`PrivateApiMessage.unsend`)                                                            | **Not supported** (no DYLIB; no AppleScript equivalent)                                            |
-| Tapback (react)                              | Private API DYLIB (`PrivateApiMessage.react`); AppleScript fallback `scripts.toggleTapback` is also wired | ax-helper (`tapback <type>`); AppleScript `toggleTapback` may also work via System Events          |
+| Tapback (react)                              | Private API DYLIB (`PrivateApiMessage.react`)                                                            | ax-helper (`tapback <type>`)                                                                       |
 | Mark chat as read                            | Private API DYLIB                                                                                         | ax-helper (`mark-read`)                                                                            |
 | Navigate prev/next conversation              | AppleScript (`scripts.openChat` — selects chat row by name)                                               | ax-helper (`navigate next\|prev` — menu-bar press; `openChat` may still work via System Events)    |
 | Group-chat rename / add / remove participant | AppleScript (`scripts.renameGroupChat`, `addParticipant`, `removeParticipant`)                            | AppleScript (same — these are pure scripting-dictionary verbs)                                     |
@@ -37,7 +37,7 @@ Verified against `packages/server/src/server/api/privateApi/apis/PrivateApiMessa
 
 Notes on cell precision:
 
-- **Tapback dispatch policy (option A, [#66](https://github.com/markthebest12/bluebubbles-server/issues/66)):** `MessageInterface.sendReaction` routes by macOS version — `isMinTahoe` → ax-helper (`tapback <heart|thumbsup|...>`); otherwise → Private API DYLIB (`PrivateApiMessage.react`). The legacy `scripts.toggleTapback` AppleScript path remains in the codebase but is not on the main reaction route; it can be removed in a follow-up after a soak period. Note: ax-helper has no remove-tapback semantic, so negative reactions (`-love`, etc.) raise an explicit error on Tahoe instead of silently downgrading.
+- **Tapback dispatch policy (option A, [#66](https://github.com/markthebest12/bluebubbles-server/issues/66)):** `MessageInterface.sendReaction` routes by macOS version — `isMinTahoe` → ax-helper (`tapback <heart|thumbsup|...>`); otherwise → Private API DYLIB (`PrivateApiMessage.react`). Note: ax-helper has no remove-tapback semantic, so negative reactions (`-love`, etc.) raise an explicit error on Tahoe instead of silently downgrading.
 - **Navigate ≤ macOS 15** uses `scripts.openChat` (UI traversal to select a chat row by name), not Private API. Pre-Tahoe deployments did not call the ax-helper `navigate` menu-bar press at all.
 - **`sendMessageFallback` constraint**: the fallback path throws on `chat`-prefixed GUIDs (`scripts.ts:213+`). On Tahoe where group GUIDs always start with `chat`, hitting the fallback path for a group send is a hard error — the primary `sendMessage` path must succeed for groups.
 - **Detect inbound typing** is a separate operation from sending an outbound typing indicator. AppleScript can read the AX tree to detect inbound typing today; it cannot push outbound typing on Tahoe without `imagent` XPC.
@@ -52,12 +52,12 @@ flowchart TD
 
     C -->|send text / edit / unsend / effect / subject / outbound typing / read receipt| C1[Private API DYLIB]
     C -->|send attachment| C1a[Private API DYLIB<br/>or AppleScript fallback]
-    C -->|tapback| C1b[Private API DYLIB<br/>or AppleScript toggleTapback]
+    C -->|tapback| C1b[Private API DYLIB]
     C -->|create chat / navigate / rename group / add/remove participant / detect inbound typing| C2[AppleScript only]
 
     D -->|send text / attachment / create chat / rename group / add/remove participant| D1[AppleScript<br/>scripts.sendMessage + mapServiceType]
     D -->|tapback / mark-read / navigate menu| D2[ax-helper<br/>Swift CLI via AxService]
-    D -->|tapback fallback / openChat / detect inbound typing| D2a[AppleScript<br/>System Events automation]
+    D -->|openChat / detect inbound typing| D2a[AppleScript<br/>System Events automation]
     D -->|edit / unsend / effect / subject| D3[Not supported]
     D -->|outbound typing indicator / read receipt| D4[Not supported<br/>imagent XPC entitlement wall]
 ```
@@ -75,7 +75,7 @@ flowchart TD
 
 - Mechanism: `osascript` driving `Messages.app` via the Messages scripting dictionary, plus System Events automation for operations the dictionary does not expose.
 - Verified send operations: `sendMessage`, `sendMessageFallback` (DM-only — throws on `chat`-prefixed GUIDs), `sendAttachmentAccessibility`, `startChat`.
-- Verified UI operations: `openChat` (chat-row selection), `renameGroupChat`, `addParticipant`, `removeParticipant`, `toggleTapback` (System Events `AXShowMenu` + keyboard simulation), `checkTypingIndicator` (inbound-typing AX read).
+- Verified UI operations: `openChat` (chat-row selection), `renameGroupChat`, `addParticipant`, `removeParticipant`, `checkTypingIndicator` (inbound-typing AX read).
 - Coverage gaps: **no** effect, subject, edit, unsend, or outbound-typing support — the Messages scripting dictionary does not expose those verbs and System Events has no equivalent UI gesture.
 - Tahoe-specific fix: `mapServiceType` rewrites Tahoe's `any;-;` chat-GUID service component back to `iMessage` so the AppleScript `service type` predicate doesn't throw error -1700. See README §macOS 26 Tahoe Fixes (#18).
 

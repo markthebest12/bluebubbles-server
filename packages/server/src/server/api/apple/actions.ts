@@ -8,7 +8,6 @@ import {
     renameGroupChat,
     addParticipant,
     removeParticipant,
-    toggleTapback,
     checkTypingIndicator,
     exportContacts,
     restartMessages,
@@ -27,7 +26,6 @@ import {
     isEmpty,
     safeTrim
 } from "../../helpers/utils";
-import { tapbackUIMap } from "./mappings";
 import { MessageInterface } from "../interfaces/messageInterface";
 import { getLogger } from "../../lib/logging/Loggable";
 
@@ -347,52 +345,6 @@ export class ActionHandler {
             `Executing Action: Toggle Private Tapback (Chat: ${chatGuid}; Text: ${actionMessageGuid}; Tapback: ${reactionType})`
         );
         await Server().privateApi.message.react(chatGuid, actionMessageGuid, reactionType);
-    };
-
-    /**
-     * Toggles a tapback to specific message in a chat
-     *
-     * @param chatGuid The GUID for the chat
-     * @param text The message text
-     * @param tapback The tapback to send (as a strong)
-     *
-     * @returns The command line response
-     */
-    static toggleTapback = async (chatGuid: string, text: string, tapback: ValidTapback): Promise<string> => {
-        log.debug(`Executing Action: Toggle Tapback (Chat: ${chatGuid}; Text: ${text}; Tapback: ${tapback})`);
-
-        const names = await generateChatNameList(chatGuid);
-
-        /**
-         * Above, we calculate 2 different names. One as-is, returned by the chat query, and one
-         * ordered by the chat_handle_join table insertions. Below, we try to try to find the
-         * corresponding chats, and rename them. If the first name fails to be found,
-         * we are going to try and use the backup (second) name. If both failed, we weren't able to
-         * calculate the correct chat name
-         */
-
-        const tapbackId = tapbackUIMap[tapback];
-        const friendlyMsg = text.substring(0, 50);
-
-        // Make sure messages is restarted to prevent accessibility issues
-        await FileSystem.executeAppleScript(restartMessages());
-
-        let err = null;
-        for (const name of names) {
-            log.info(`Attempting to toggle tapback for message [${friendlyMsg}]`);
-
-            try {
-                // This needs await here, or else it will fail
-                return await safeExecuteAppleScript(toggleTapback(name, text, tapbackId));
-            } catch (ex: any) {
-                err = ex;
-                log.warn(`Failed to toggle tapback on message, [${friendlyMsg}]. Trying again.`);
-                continue;
-            }
-        }
-
-        // If we get here, there was an issue
-        throw err;
     };
 
     /**
